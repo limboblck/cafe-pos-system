@@ -79,6 +79,7 @@ export default function OrdersPage({ user, onLogout, onSwitchPage }) {
           {user?.role === "admin" && (
             <button onClick={() => onSwitchPage("users")}>Users</button>
           )}
+          <button onClick={() => onSwitchPage("shifts")}>Shifts</button>
           <button onClick={onLogout}>Logout</button>
         </div>
       </div>

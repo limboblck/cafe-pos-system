@@ -3,6 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    func,
     Boolean,
     Column,
     DateTime,
@@ -138,3 +139,27 @@ class Payment(Base):
     paid_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     order = relationship("Order", back_populates="payments")
+
+
+class CashShift(Base):
+    __tablename__ = "cash_shifts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    opened_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    closed_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    status = Column(String(20), nullable=False, default="open")
+    opening_lak = Column(Numeric(14, 2), nullable=False, default=0)
+    opening_thb = Column(Numeric(14, 2), nullable=False, default=0)
+    opening_usd = Column(Numeric(14, 2), nullable=False, default=0)
+    closing_lak = Column(Numeric(14, 2), nullable=True)
+    closing_thb = Column(Numeric(14, 2), nullable=True)
+    closing_usd = Column(Numeric(14, 2), nullable=True)
+    expected_lak = Column(Numeric(14, 2), nullable=True)
+    expected_thb = Column(Numeric(14, 2), nullable=True)
+    expected_usd = Column(Numeric(14, 2), nullable=True)
+    variance_lak = Column(Numeric(14, 2), nullable=True)
+    variance_thb = Column(Numeric(14, 2), nullable=True)
+    variance_usd = Column(Numeric(14, 2), nullable=True)
+    note = Column(Text, nullable=True)
+    opened_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    closed_at = Column(DateTime(timezone=True), nullable=True)

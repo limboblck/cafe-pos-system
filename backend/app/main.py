@@ -44,7 +44,9 @@ def health_check():
     }
 
 
+from .routers import shifts
 app.include_router(auth.router)
+app.include_router(shifts.router)
 app.include_router(menu.router)
 app.include_router(orders.router)
 app.include_router(kitchen.router)
