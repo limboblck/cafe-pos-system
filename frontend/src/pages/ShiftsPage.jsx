@@ -96,6 +96,7 @@ export default function ShiftsPage({ user, onLogout, onSwitchPage }) {
           {user?.role === "admin" && (
             <button onClick={() => onSwitchPage("users")}>Users</button>
           )}
+          <button onClick={() => onSwitchPage("settings")}>Settings</button>
           <button onClick={onLogout}>Logout</button>
         </div>
       </div>

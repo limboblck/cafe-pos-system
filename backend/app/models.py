@@ -163,3 +163,17 @@ class CashShift(Base):
     note = Column(Text, nullable=True)
     opened_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     closed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shop_name = Column(String(150), nullable=False, default="Cafe POS")
+    receipt_header = Column(Text, nullable=False, default="Welcome to Cafe POS")
+    receipt_footer = Column(Text, nullable=False, default="Thank you for your visit")
+    rate_thb_to_lak = Column(Numeric(14, 4), nullable=False, default=650)
+    rate_usd_to_lak = Column(Numeric(14, 4), nullable=False, default=21500)
+    sweetness_options = Column(Text, nullable=False, default="0%,25%,50%,75%,100%,120%")
+    topping_options = Column(Text, nullable=False, default="Shot,Pearl,Jelly,Oat Milk")
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
