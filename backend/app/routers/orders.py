@@ -1,40 +1,23 @@
-from datetime import datetime, time
 from decimal import Decimal
-from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-
-from app.auth import get_current_user, require_roles
-from app.database import get_db
-from app.models import (
-    ItemVariant,
-    MenuItem,
-    Order,
-    OrderItem,
-    OrderStatus,
-    Payment,
-    User,
-    UserRole,
-)
-from app.schemas import OrderCreate, OrderOut, VoidOrderRequest
+from ..auth import get_current_user, require_roles
+from ..database import get_db
+from ..models import ItemVariant, MenuItem, Order, OrderItem, Payment, User
+from ..schemas import OrderCreate, OrderOut
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
 
-@router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=OrderOut, status_code=201)
 def create_order(
     payload: OrderCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.admin, UserRole.cashier)),
+    current_user: User = Depends(require_roles("admin", "cashier")),
 ):
-    today_start = datetime.combine(datetime.utcnow().date(), time.min)
-    max_queue = (
-        db.query(func.max(Order.queue_no))
-        .filter(Order.created_at >= today_start)
-        .scalar()
-    )
-    next_queue_no = (max_queue or 0) + 1
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Order must contain at least one item")
 
     subtotal = Decimal("0.00")
     order_items: list[OrderItem] = []
@@ -42,80 +25,70 @@ def create_order(
     for line in payload.items:
         item = db.query(MenuItem).filter(MenuItem.id == line.menu_item_id).first()
         if not item or not item.is_available:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Menu item {line.menu_item_id} unavailable",
-            )
+            raise HTTPException(status_code=400, detail=f"Menu item {line.menu_item_id} unavailable")
 
-        variant_name = None
+        variant = None
         variant_delta = Decimal("0.00")
         if line.variant_id is not None:
             variant = (
                 db.query(ItemVariant)
-                .filter(
-                    ItemVariant.id == line.variant_id,
-                    ItemVariant.menu_item_id == item.id,
-                )
+                .filter(ItemVariant.id == line.variant_id, ItemVariant.menu_item_id == item.id)
                 .first()
             )
             if not variant:
                 raise HTTPException(status_code=400, detail="Invalid variant for menu item")
-            variant_name = variant.name
             variant_delta = Decimal(str(variant.price_delta))
 
         unit_price = Decimal(str(item.base_price)) + variant_delta
-        subtotal += unit_price * line.qty
+        line_total = unit_price * line.qty
+        subtotal += line_total
 
         order_items.append(
             OrderItem(
                 menu_item_id=item.id,
-                variant_id=line.variant_id,
+                variant_id=variant.id if variant else None,
                 item_name_snapshot=item.name,
-                variant_name_snapshot=variant_name,
-                modifiers_snapshot=line.modifiers_json,
+                variant_name_snapshot=variant.name if variant else None,
+                unit_price_snapshot=unit_price,
                 qty=line.qty,
-                unit_price=unit_price,
+                modifiers_json=line.modifiers_json,
+                line_total=line_total,
                 note=line.note,
             )
         )
 
-    total = subtotal - Decimal(str(payload.discount))
-    if total < Decimal("0.00"):
-        raise HTTPException(status_code=400, detail="Discount cannot exceed subtotal")
+    discount = Decimal(str(payload.discount))
+    total = max(Decimal("0.00"), subtotal - discount)
 
-    total_received = sum((Decimal(str(p.amount_received)) for p in payload.payments), Decimal("0.00"))
-    if total_received < total:
-        raise HTTPException(status_code=400, detail="Insufficient payment amount")
-
-    change_amount = total_received - total
-
+    max_queue = db.query(func.max(Order.queue_no)).scalar() or 0
     order = Order(
-        queue_no=next_queue_no,
-        status=OrderStatus.pending,
+        queue_no=int(max_queue) + 1,
+        cashier_id=current_user.id,
+        status="pending",
         currency=payload.currency,
         subtotal=subtotal,
-        discount=Decimal(str(payload.discount)),
+        discount=discount,
         total=total,
-        created_by=current_user.id,
+        items=order_items,
     )
-    db.add(order)
-    db.flush()
 
-    for oi in order_items:
-        oi.order_id = order.id
-        db.add(oi)
-
-    for idx, p in enumerate(payload.payments):
-        db.add(
+    paid_sum = Decimal("0.00")
+    for p in payload.payments:
+        amt = Decimal(str(p.amount_received))
+        paid_sum += amt
+        order.payments.append(
             Payment(
-                order_id=order.id,
                 method=p.method,
                 currency=p.currency,
-                amount_received=Decimal(str(p.amount_received)),
-                change_amount=change_amount if idx == len(payload.payments) - 1 else Decimal("0.00"),
+                amount_received=amt,
+                change_given=max(Decimal("0.00"), amt - total),
             )
         )
 
+    if paid_sum < total:
+        raise HTTPException(status_code=400, detail="Insufficient payment amount")
+
+    db.add(order)
     db.commit()
     db.refresh(order)
     return order
@@ -123,40 +96,26 @@ def create_order(
 
 @router.get("", response_model=list[OrderOut])
 def list_orders(
-    status_filter: Optional[OrderStatus] = Query(default=None, alias="status"),
+    limit: int = 30,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    q = db.query(Order)
-    if status_filter is not None:
-        q = q.filter(Order.status == status_filter)
-    return q.order_by(Order.id.desc()).limit(100).all()
-
-
-@router.get("/{order_id}", response_model=OrderOut)
-def get_order(
-    order_id: int,
-    db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
-):
-    order = db.query(Order).filter(Order.id == order_id).first()
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
-    return order
+    return db.query(Order).order_by(Order.id.desc()).limit(limit).all()
 
 
 @router.post("/{order_id}/void", response_model=OrderOut)
 def void_order(
     order_id: int,
-    payload: VoidOrderRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.admin)),
+    _: User = Depends(require_roles("admin")),
 ):
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    order.status = OrderStatus.voided
-    order.void_reason = payload.reason
+    if order.status == "voided":
+        raise HTTPException(status_code=400, detail="Order is already voided")
+
+    order.status = "voided"
     db.commit()
     db.refresh(order)
     return order

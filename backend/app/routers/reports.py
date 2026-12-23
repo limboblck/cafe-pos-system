@@ -1,50 +1,43 @@
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-
-from app.auth import require_roles
-from app.database import get_db
-from app.models import Order, OrderItem, OrderStatus, User, UserRole
+from ..auth import require_roles
+from ..database import get_db
+from ..models import Order, User
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 
 @router.get("/daily-summary")
 def daily_summary(
+    target_date: date | None = Query(default=None, alias="date"),
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.admin)),
+    _: User = Depends(require_roles("admin")),
 ):
-    today_start = datetime.combine(datetime.utcnow().date(), time.min)
+    d = target_date or date.today()
+    start_dt = datetime.combine(d, time.min)
+    end_dt = start_dt + timedelta(days=1)
+
     orders = (
         db.query(Order)
-        .filter(Order.created_at >= today_start, Order.status != OrderStatus.voided)
+        .filter(Order.created_at >= start_dt, Order.created_at < end_dt)
         .all()
     )
-    gross_total = sum((Decimal(str(o.total)) for o in orders), Decimal("0.00"))
-    discount_total = sum((Decimal(str(o.discount)) for o in orders), Decimal("0.00"))
+
+    active_orders = [o for o in orders if o.status != "voided"]
+    voided_orders = [o for o in orders if o.status == "voided"]
+
+    gross_total = sum((Decimal(str(o.subtotal)) for o in active_orders), Decimal("0.00"))
+    discount_total = sum((Decimal(str(o.discount)) for o in active_orders), Decimal("0.00"))
+    net_total = sum((Decimal(str(o.total)) for o in active_orders), Decimal("0.00"))
+
     return {
-        "date": datetime.utcnow().date().isoformat(),
-        "order_count": len(orders),
-        "gross_total": str(gross_total),
-        "discount_total": str(discount_total),
+        "date": d.isoformat(),
+        "currency": "LAK",
+        "order_count": len(active_orders),
+        "voided_orders": len(voided_orders),
+        "gross_total": f"{gross_total:.2f}",
+        "discount_total": f"{discount_total:.2f}",
+        "net_total": f"{net_total:.2f}",
     }
-
-
-@router.get("/top-items")
-def top_items(
-    db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.admin)),
-):
-    rows = (
-        db.query(OrderItem.item_name_snapshot, OrderItem.qty)
-        .join(Order, Order.id == OrderItem.order_id)
-        .filter(Order.status != OrderStatus.voided)
-        .all()
-    )
-    totals: dict[str, int] = {}
-    for name, qty in rows:
-        totals[name] = totals.get(name, 0) + int(qty)
-
-    ranked = sorted(totals.items(), key=lambda x: x[1], reverse=True)[:10]
-    return [{"item_name": name, "qty_sold": qty} for name, qty in ranked]
