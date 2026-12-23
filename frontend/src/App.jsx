@@ -5,6 +5,7 @@ import POSPage from "./pages/POSPage";
 import BaristaPage from "./pages/BaristaPage";
 import MenuAdminPage from "./pages/MenuAdminPage";
 import ReportsPage from "./pages/ReportsPage";
+import UsersPage from "./pages/UsersPage";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -33,6 +34,9 @@ export default function App() {
   }
   if (page === "reports") {
     return <ReportsPage user={user} onLogout={handleLogout} onSwitchPage={setPage} />;
+  }
+  if (page === "users") {
+    return <UsersPage user={user} onLogout={handleLogout} onSwitchPage={setPage} />;
   }
   return <POSPage user={user} onLogout={handleLogout} onSwitchPage={setPage} />;
 }

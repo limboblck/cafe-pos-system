@@ -53,6 +53,7 @@ export default function BaristaPage({ user, onLogout, onSwitchPage }) {
           )}
           <button onClick={loadQueue} disabled={loading}>Refresh</button>
           {user.role === "admin" && (<button onClick={() => onSwitchPage("reports")}>Reports</button>)}
+          {user.role === "admin" && (<button onClick={() => onSwitchPage("users")}>Users</button>)}
           <button onClick={onLogout}>Logout</button>
         </div>
       </div>

@@ -49,3 +49,5 @@ app.include_router(menu.router)
 app.include_router(orders.router)
 app.include_router(kitchen.router)
 app.include_router(reports.router)
+from .routers import users
+app.include_router(users.router)
