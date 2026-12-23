@@ -89,6 +89,7 @@ export default function POSPage({ user, onLogout, onSwitchPage }) {
             {user.role === "admin" && (<button onClick={() => onSwitchPage("menu-admin")}>Menu Admin</button>)}
             {user.role === "admin" && (<button onClick={() => onSwitchPage("reports")}>Reports</button>)}
           {user.role === "admin" && (<button onClick={() => onSwitchPage("users")}>Users</button>)}
+          <button onClick={() => onSwitchPage("orders")}>Orders</button>
           <button onClick={onLogout}>Logout</button>
           </div>
         </div>

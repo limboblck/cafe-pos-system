@@ -93,6 +93,7 @@ export default function UsersPage({ user, onLogout, onSwitchPage }) {
           <button onClick={() => onSwitchPage("barista")}>Barista Queue</button>
           <button onClick={() => onSwitchPage("menu-admin")}>Menu Admin</button>
           <button onClick={() => onSwitchPage("reports")}>Reports</button>
+          <button onClick={() => onSwitchPage("orders")}>Orders</button>
           <button onClick={onLogout}>Logout</button>
         </div>
       </div>
