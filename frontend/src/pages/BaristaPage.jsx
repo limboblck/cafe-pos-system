@@ -31,6 +31,37 @@ export default function BaristaPage({ user, onLogout, onSwitchPage }) {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const host = window.location.hostname || "localhost";
+    const wsUrl = `${proto}//${host}:8010/ws/barista`;
+    let ws;
+    let alive = true;
+    try {
+      ws = new WebSocket(wsUrl);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.event === "queue_updated" && typeof loadQueue === "function") {
+            loadQueue();
+          }
+        } catch {}
+      };
+      ws.onclose = () => {
+        if (!alive) return;
+      };
+    } catch {}
+    const timer = setInterval(() => {
+      if (typeof loadQueue === "function") loadQueue();
+    }, 8000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      if (ws && ws.readyState <= 1) ws.close();
+    };
+  }, []);
+
+
   async function advanceStatus(order) {
     const next = NEXT_STATUS[order.status];
     if (!next) return;

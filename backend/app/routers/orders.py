@@ -1,3 +1,5 @@
+import asyncio
+from ..realtime.ws_manager import barista_ws_manager
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
@@ -90,6 +92,11 @@ def create_order(
 
     db.add(order)
     db.commit()
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(barista_ws_manager.broadcast({"event": "queue_updated"}))
+    except RuntimeError:
+        pass
     db.refresh(order)
     return order
 

@@ -46,7 +46,9 @@ def health_check():
 
 from .routers import shifts
 from .routers import settings
+from .routers import ws_kitchen
 app.include_router(auth.router)
+app.include_router(ws_kitchen.router)
 app.include_router(settings.router)
 app.include_router(shifts.router)
 app.include_router(menu.router)

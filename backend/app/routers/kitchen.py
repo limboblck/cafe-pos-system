@@ -1,3 +1,5 @@
+import asyncio
+from ..realtime.ws_manager import barista_ws_manager
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -34,5 +36,10 @@ def update_order_status(
         raise HTTPException(status_code=404, detail="Order not found")
     order.status = payload.status
     db.commit()
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(barista_ws_manager.broadcast({"event": "queue_updated"}))
+    except RuntimeError:
+        pass
     db.refresh(order)
     return order
