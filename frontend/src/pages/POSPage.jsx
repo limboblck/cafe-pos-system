@@ -1,42 +1,83 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import api from "../api/client";
-import ModifierModal from "../components/ModifierModal";
+import AppShell from "../components/AppShell";
+
+const DEFAULT_RATES = { LAK: 1, THB: 650, USD: 21500 };
+
+function formatMoney(amount, currency) {
+  const n = Number(amount || 0);
+  if (currency === "USD") return `${n.toFixed(2)} USD`;
+  if (currency === "THB") return `${n.toLocaleString()} THB`;
+  return `${Math.round(n).toLocaleString()} LAK`;
+}
 
 export default function POSPage({ user, onLogout, onSwitchPage }) {
   const [categories, setCategories] = useState([]);
-  const [menu, setMenu] = useState([]);
-  const [selectedCat, setSelectedCat] = useState(null);
-  const [pendingSelection, setPendingSelection] = useState(null);
+  const [items, setItems] = useState([]);
+  const [activeCat, setActiveCat] = useState("all");
   const [cart, setCart] = useState([]);
   const [currency, setCurrency] = useState("LAK");
-  const [paymentMethod, setPaymentMethod] = useState("cash");
+  const [paymentMethod, setPaymentMethod] = useState("Cash");
   const [cashReceived, setCashReceived] = useState("");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [lastOrder, setLastOrder] = useState(null);
+  const [rates, setRates] = useState(DEFAULT_RATES);
+  const [statusMsg, setStatusMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    async function load() {
-      const [catsRes, menuRes] = await Promise.all([
-        api.get("/categories"),
-        api.get("/menu", { params: { available: true } }),
+  async function loadPOSData() {
+    setErrorMsg("");
+    try {
+      const [menuRes, settingsRes] = await Promise.allSettled([
+        api.get("/menu"),
+        api.get("/settings"),
       ]);
-      setCategories(catsRes.data);
-      setMenu(menuRes.data);
+      if (menuRes.status === "fulfilled") {
+        const data = menuRes.value.data;
+        if (Array.isArray(data)) {
+          setItems(data);
+          const cats = [...new Set(data.map((m) => m.category).filter(Boolean))];
+          setCategories(cats);
+        } else {
+          setCategories(data.categories || []);
+          setItems(data.items || data.menu || []);
+        }
+      }
+      if (settingsRes.status === "fulfilled") {
+        const r = settingsRes.value.data?.rates || {};
+        setRates({
+          LAK: 1,
+          THB: Number(r.THB_TO_LAK) || DEFAULT_RATES.THB,
+          USD: Number(r.USD_TO_LAK) || DEFAULT_RATES.USD,
+        });
+      }
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || "Failed to load menu");
     }
-    load();
-  }, []);
-
-  const visibleMenu = selectedCat
-    ? menu.filter((m) => m.category_id === selectedCat)
-    : menu;
-
-  function openModifier(item, variant = null) {
-    setPendingSelection({ item, variant });
   }
 
-  function addConfiguredLine(line) {
-    setCart((prev) => [...prev, { ...line, key: `${line.menu_item_id}-${Date.now()}` }]);
+  useEffect(() => {
+    loadPOSData();
+  }, []);
+
+  const filteredItems = useMemo(() => {
+    if (activeCat === "all") return items;
+    return items.filter((it) => (it.category || "").toLowerCase() === activeCat.toLowerCase());
+  }, [items, activeCat]);
+
+  function addToCart(item, variant = null) {
+    const baseLak = Number(item.base_price_lak ?? item.base_price ?? item.price_lak ?? item.price ?? item.amount ?? 0);
+    const extraLak = Number(variant?.price_delta_lak ?? variant?.price_delta ?? variant?.extra_lak ?? variant?.price ?? 0);
+    const unitLak = baseLak + extraLak;
+    const key = `${item.id}:${variant?.id ?? variant?.name ?? "base"}`;
+    const label = variant ? `${item.name} (${variant.name})` : item.name;
+
+    setCart((prev) => {
+      const existing = prev.find((c) => c.key === key);
+      if (existing) {
+        return prev.map((c) => (c.key === key ? { ...c, qty: c.qty + 1 } : c));
+      }
+      return [...prev, { key, item_id: item.id, name: label, unit_lak: unitLak, qty: 1 }];
+    });
   }
 
   function updateQty(key, delta) {
@@ -47,149 +88,216 @@ export default function POSPage({ user, onLogout, onSwitchPage }) {
     );
   }
 
-  const subtotal = cart.reduce((sum, line) => sum + line.unitPrice * line.qty, 0);
-  const receivedNum = Number(cashReceived || 0);
-  const change = paymentMethod === "cash" && receivedNum > subtotal ? receivedNum - subtotal : 0;
+  const subtotalLak = useMemo(
+    () => cart.reduce((sum, c) => sum + c.unit_lak * c.qty, 0),
+    [cart]
+  );
 
-  async function checkout() {
-    if (!cart.length) return;
-    setError("");
-    setMessage("");
-    const amount = paymentMethod === "transfer" ? subtotal : Number(cashReceived || subtotal);
+  const subtotalInCurrency = useMemo(() => {
+    if (currency === "USD") return subtotalLak / rates.USD;
+    if (currency === "THB") return subtotalLak / rates.THB;
+    return subtotalLak;
+  }, [subtotalLak, currency, rates]);
+
+  const receivedNum = Number(cashReceived || 0);
+  const changeAmt =
+    paymentMethod === "Cash" ? Math.max(0, receivedNum - subtotalInCurrency) : 0;
+
+  const canCheckout =
+    cart.length > 0 &&
+    !submitting &&
+    (paymentMethod !== "Cash" || receivedNum >= subtotalInCurrency);
+
+  async function handleCheckout() {
+    if (!canCheckout) return;
+    setSubmitting(true);
+    setErrorMsg("");
+    setStatusMsg("");
     try {
-      const payload = {
+      await api.post("/orders", {
         currency,
-        discount: 0,
+        payment_method: paymentMethod.toLowerCase(),
+        cash_received: paymentMethod === "Cash" ? receivedNum : subtotalInCurrency,
         items: cart.map((c) => ({
-          menu_item_id: c.menu_item_id,
-          variant_id: c.variant_id,
-          modifiers_json: c.modifiers_json,
-          qty: c.qty,
-          note: c.note || null,
+          menu_item_id: c.item_id,
+          quantity: c.qty,
+          unit_price_lak: c.unit_lak,
         })),
-        payments: [{ method: paymentMethod, currency, amount_received: amount }],
-      };
-      const { data } = await api.post("/orders", payload);
-      setLastOrder(data);
+      });
       setCart([]);
       setCashReceived("");
-      setMessage(`Order #${data.queue_no} created (${Number(data.total).toLocaleString()} ${data.currency})`);
+      setStatusMsg("Order created and sent to Barista Queue");
     } catch (err) {
-      setError(err.response?.data?.detail || "Checkout failed");
+      setErrorMsg(err.response?.data?.detail || "Checkout failed");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16, padding: 16, fontFamily: "sans-serif" }}>
-      <div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <h2 style={{ margin: 0 }}>Cafe POS - {user.full_name}</h2>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={() => onSwitchPage("barista")}>Barista Queue</button>
-            {user.role === "admin" && (<button onClick={() => onSwitchPage("menu-admin")}>Menu Admin</button>)}
-            {user.role === "admin" && (<button onClick={() => onSwitchPage("reports")}>Reports</button>)}
-          {user.role === "admin" && (<button onClick={() => onSwitchPage("users")}>Users</button>)}
-          <button onClick={() => onSwitchPage("orders")}>Orders</button>
-          <button onClick={() => onSwitchPage("shifts")}>Shifts</button>
-          <button onClick={() => onSwitchPage("settings")}>Settings</button>
-          <button onClick={onLogout}>Logout</button>
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-          <button onClick={() => setSelectedCat(null)}>All</button>
-          {categories.map((c) => (
-            <button key={c.id} onClick={() => setSelectedCat(c.id)}>
-              {c.name}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 10 }}>
-          {visibleMenu.map((item) => (
-            <div key={item.id} style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12 }}>
-              <strong>{item.name}</strong>
-              <div style={{ marginTop: 4 }}>Base: {Number(item.base_price).toLocaleString()} LAK</div>
-              <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
-                {item.variants?.length ? (
-                  item.variants.map((v) => (
-                    <button key={v.id} onClick={() => openModifier(item, v)}>
-                      {v.name} (+{Number(v.price_delta).toLocaleString()})
-                    </button>
-                  ))
-                ) : (
-                  <button onClick={() => openModifier(item, null)}>Add</button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+    <AppShell
+      title="Cafe POS"
+      user={user}
+      activePage="pos"
+      onSwitchPage={onSwitchPage}
+      onLogout={onLogout}
+    >
+      {statusMsg && <div className="cafe-alert-ok">{statusMsg}</div>}
+      {errorMsg && <div className="cafe-alert-err">{errorMsg}</div>}
 
-      <div style={{ border: "1px solid #ddd", borderRadius: 8, padding: 14 }}>
-        <h3 style={{ marginTop: 0 }}>Cart</h3>
-        {cart.map((c) => (
-          <div key={c.key} style={{ borderBottom: "1px solid #eee", paddingBottom: 8, marginBottom: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <strong>{c.name} ({c.variantName})</strong>
-              <span>{(c.unitPrice * c.qty).toLocaleString()}</span>
-            </div>
-            <div style={{ fontSize: 12, color: "#555" }}>
-              Sweetness: {c.sweetness}%
-              {c.toppings?.length ? ` | +${c.toppings.map((t) => t.name).join(", ")}` : ""}
-              {c.note ? ` | Note: ${c.note}` : ""}
-            </div>
-            <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-              <button onClick={() => updateQty(c.key, -1)}>-</button>
-              <span>{c.qty}</span>
-              <button onClick={() => updateQty(c.key, 1)}>+</button>
-            </div>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1.7fr) minmax(320px, 1fr)",
+          gap: 18,
+          alignItems: "start",
+        }}
+      >
+        <section>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+            <button
+              type="button"
+              onClick={() => setActiveCat("all")}
+              className={`cafe-btn ${activeCat === "all" ? "cafe-btn-active" : ""}`}
+            >
+              All
+            </button>
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setActiveCat(cat)}
+                className={`cafe-btn ${activeCat === cat ? "cafe-btn-active" : ""}`}
+              >
+                {cat}
+              </button>
+            ))}
           </div>
-        ))}
-        <hr />
-        <div><strong>Subtotal: {subtotal.toLocaleString()} {currency}</strong></div>
-        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-          <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
-            <option value="LAK">LAK</option>
-            <option value="THB">THB</option>
-            <option value="USD">USD</option>
-          </select>
-          <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
-            <option value="cash">Cash</option>
-            <option value="transfer">Transfer (QR)</option>
-          </select>
-          {paymentMethod === "cash" && (
+
+          <div className="cafe-grid-auto" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))" }}>
+            {filteredItems.map((item) => {
+              const baseLak = Number(item.base_price_lak ?? item.base_price ?? item.price_lak ?? item.price ?? item.amount ?? 0);
+              const variants = item.variants || [];
+              return (
+                <div key={item.id} className="cafe-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 16 }}>{item.name}</div>
+                    <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 2 }}>
+                      Base: {formatMoney(baseLak, "LAK")}
+                    </div>
+                  </div>
+
+                  {variants.length > 0 ? (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {variants.map((v, idx) => {
+                        const extra = Number(v.price_delta_lak ?? v.price_delta ?? v.extra_lak ?? v.price ?? 0);
+                        const sign = extra >= 0 ? "+" : "";
+                        return (
+                          <button
+                            key={v.id ?? `${v.name}-${idx}`}
+                            type="button"
+                            className="cafe-btn"
+                            onClick={() => addToCart(item, v)}
+                          >
+                            {v.name} ({sign}{extra.toLocaleString()})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="cafe-btn cafe-btn-primary"
+                      onClick={() => addToCart(item, null)}
+                    >
+                      Add to Cart
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <aside className="cafe-card" style={{ position: "sticky", top: 82 }}>
+          <h3 style={{ margin: "0 0 12px" }}>Cart</h3>
+
+          {cart.length === 0 ? (
+            <div style={{ color: "var(--muted)", fontSize: 14, padding: "12px 0" }}>
+              No items in cart
+            </div>
+          ) : (
+            <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+              {cart.map((c) => (
+                <div
+                  key={c.key}
+                  className="cafe-card-subtle"
+                  style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>{c.name}</div>
+                    <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                      {formatMoney(c.unit_lak * c.qty, "LAK")}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button type="button" className="cafe-btn" onClick={() => updateQty(c.key, -1)}>-</button>
+                    <span style={{ minWidth: 20, textAlign: "center", fontWeight: 700 }}>{c.qty}</span>
+                    <button type="button" className="cafe-btn" onClick={() => updateQty(c.key, 1)}>+</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div style={{ borderTop: "1px solid var(--line)", paddingTop: 12, marginBottom: 12 }}>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>
+              Subtotal: {formatMoney(subtotalInCurrency, currency)}
+            </div>
+            {currency !== "LAK" && (
+              <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                ≈ {formatMoney(subtotalLak, "LAK")}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "92px 110px minmax(0, 1fr)", gap: 8, marginBottom: 10 }}>
+            <select className="cafe-select" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+              <option value="LAK">LAK</option>
+              <option value="THB">THB</option>
+              <option value="USD">USD</option>
+            </select>
+            <select className="cafe-select" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+              <option value="Cash">Cash</option>
+              <option value="Transfer">Transfer</option>
+              <option value="Card">Card</option>
+            </select>
             <input
+              className="cafe-input"
               type="number"
+              step="any"
               placeholder="Cash received"
               value={cashReceived}
               onChange={(e) => setCashReceived(e.target.value)}
-              style={{ width: 130 }}
+              disabled={paymentMethod !== "Cash"}
             />
-          )}
-        </div>
-        {paymentMethod === "cash" && (
-          <div style={{ marginTop: 6, fontSize: 14 }}>Change: {change.toLocaleString()} {currency}</div>
-        )}
-        <button onClick={checkout} disabled={!cart.length} style={{ marginTop: 12, width: "100%", padding: 10 }}>
-          Checkout
-        </button>
-        {message && <div style={{ marginTop: 10, color: "green" }}>{message}</div>}
-        {error && <div style={{ marginTop: 10, color: "crimson" }}>{error}</div>}
-        {lastOrder && (
-          <div style={{ marginTop: 12, padding: 10, background: "#f7f7f7", borderRadius: 6, fontSize: 13 }}>
-            <div><strong>Last Receipt - Queue #{lastOrder.queue_no}</strong></div>
-            <div>Status: {lastOrder.status}</div>
-            <div>Total: {Number(lastOrder.total).toLocaleString()} {lastOrder.currency}</div>
-            <button onClick={() => window.print()} style={{ marginTop: 6 }}>Print Receipt</button>
           </div>
-        )}
-      </div>
 
-      <ModifierModal
-        item={pendingSelection?.item || null}
-        variant={pendingSelection?.variant || null}
-        onClose={() => setPendingSelection(null)}
-        onConfirm={addConfiguredLine}
-      />
-    </div>
+          <div style={{ fontSize: 14, color: "var(--muted)", marginBottom: 14 }}>
+            Change: {formatMoney(changeAmt, currency)}
+          </div>
+
+          <button
+            type="button"
+            disabled={!canCheckout}
+            onClick={handleCheckout}
+            className="cafe-btn cafe-btn-primary"
+            style={{ width: "100%", padding: "12px 14px" }}
+          >
+            {submitting ? "Processing..." : "Checkout"}
+          </button>
+        </aside>
+      </div>
+    </AppShell>
   );
 }
