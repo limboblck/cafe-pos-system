@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Order, OrderItem, OrderStatus, User
-from app.auth import get_current_user
+from app.auth import get_current_user, require_roles
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -60,7 +60,7 @@ def report_summary(
     period: str = Query("day", pattern="^(day|week|month|year)$"),
     date_str: str | None = Query(None, alias="date"),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_roles("admin")),
 ):
     anchor = date.fromisoformat(date_str) if date_str else date.today()
     start_d, end_d, prev_start_d, prev_end_d, bucket, label = _period_bounds(period, anchor)

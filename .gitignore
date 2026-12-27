@@ -25,3 +25,9 @@ venv/
 # Docker volumes / local dumps
 *.sql
 *.dump
+
+# Local backups, uploads & test config
+*.bak
+*.bak.*
+backend/uploads/
+backend/pytest.ini

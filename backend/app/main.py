@@ -1,5 +1,6 @@
 import os
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import SessionLocal, engine
@@ -44,6 +45,7 @@ def health_check():
     }
 
 
+from .routers import uploads
 from .routers import shifts
 from .routers import settings
 from .routers import ws_kitchen
@@ -57,3 +59,7 @@ app.include_router(kitchen.router)
 app.include_router(reports.router)
 from .routers import users
 app.include_router(users.router)
+
+app.include_router(uploads.router)
+os.makedirs("/app/uploads", exist_ok=True)
+app.mount("/uploads", StaticFiles(directory="/app/uploads"), name="uploads")

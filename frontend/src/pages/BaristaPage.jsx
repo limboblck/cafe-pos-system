@@ -1,25 +1,33 @@
 import { useEffect, useState } from "react";
+import { CheckCircle2, Clock, Flame, RefreshCw } from "lucide-react";
 import api from "../api/client";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Badge } from "../components/ui/badge";
 
 const NEXT_STATUS = {
   pending: "preparing",
+  paid: "preparing",
   preparing: "ready",
   ready: "completed",
 };
 
-export default function BaristaPage({ user, onLogout, onSwitchPage }) {
-  const [queue, setQueue] = useState([]);
-  const [loading, setLoading] = useState(false);
+export default function BaristaPage() {
+  const [tickets, setTickets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState("");
 
   async function loadQueue() {
     setLoading(true);
     setError("");
     try {
-      const { data } = await api.get("/kitchen/queue");
-      setQueue(data);
+      const { data } = await api.get("/orders");
+      const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+      const active = list.filter((o) => !["completed", "cancelled", "voided"].includes(String(o.status || "").toLowerCase()));
+      setTickets(active);
     } catch (err) {
-      setError(err.response?.data?.detail || "Failed to load queue");
+      setError(err?.response?.data?.detail || "Failed to load barista queue");
     } finally {
       setLoading(false);
     }
@@ -27,97 +35,106 @@ export default function BaristaPage({ user, onLogout, onSwitchPage }) {
 
   useEffect(() => {
     loadQueue();
-    const timer = setInterval(loadQueue, 5000);
+    const timer = setInterval(loadQueue, 12000);
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const host = window.location.hostname || "localhost";
-    const wsUrl = `${proto}//${host}:8010/ws/barista`;
-    let ws;
-    let alive = true;
+  async function advanceTicket(ticket) {
+    const cur = String(ticket.status || "pending").toLowerCase();
+    const next = NEXT_STATUS[cur] || "completed";
+    setBusyId(ticket.id);
+    setError("");
     try {
-      ws = new WebSocket(wsUrl);
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.event === "queue_updated" && typeof loadQueue === "function") {
-            loadQueue();
-          }
-        } catch {}
-      };
-      ws.onclose = () => {
-        if (!alive) return;
-      };
-    } catch {}
-    const timer = setInterval(() => {
-      if (typeof loadQueue === "function") loadQueue();
-    }, 8000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      if (ws && ws.readyState <= 1) ws.close();
-    };
-  }, []);
-
-
-  async function advanceStatus(order) {
-    const next = NEXT_STATUS[order.status];
-    if (!next) return;
-    try {
-      await api.patch(`/kitchen/orders/${order.id}/status`, { status: next });
-      loadQueue();
+      await api.patch(`/orders/${ticket.id}/status`, { status: next });
+      await loadQueue();
     } catch (err) {
-      setError(err.response?.data?.detail || "Failed to update status");
+      setError(err?.response?.data?.detail || "Could not update ticket status");
+    } finally {
+      setBusyId(null);
     }
   }
 
   return (
-    <div style={{ padding: 16, fontFamily: "sans-serif" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>Barista Queue - {user.full_name}</h2>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={() => onSwitchPage("pos")}>POS</button>
-          {user.role === "admin" && (
-            <button onClick={() => onSwitchPage("menu-admin")}>Menu Admin</button>
-          )}
-          <button onClick={loadQueue} disabled={loading}>Refresh</button>
-          {user.role === "admin" && (<button onClick={() => onSwitchPage("reports")}>Reports</button>)}
-          {user.role === "admin" && (<button onClick={() => onSwitchPage("users")}>Users</button>)}
-          <button onClick={() => onSwitchPage("orders")}>Orders</button>
-          <button onClick={() => onSwitchPage("shifts")}>Shifts</button>
-          <button onClick={() => onSwitchPage("settings")}>Settings</button>
-          <button onClick={onLogout}>Logout</button>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm text-[#6c6259]">
+          <Flame className="h-4 w-4 text-[#6b3f26]" />
+          <span className="font-semibold tabular-nums text-[#1e1916]">{tickets.length}</span>
+          <span>active tickets in preparation</span>
         </div>
+        <Button size="sm" variant="outline" className="rounded-full" onClick={loadQueue}>
+          <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Sync Queue
+        </Button>
       </div>
 
-      {error && <div style={{ color: "crimson", marginBottom: 12 }}>{error}</div>}
+      {error && (
+        <div className="rounded-xl border border-[#f4c7c3] bg-[#fef3f2] px-4 py-3 text-sm font-medium text-[#b42318]">
+          {error}
+        </div>
+      )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 12 }}>
-        {queue.map((order) => (
-          <div key={order.id} style={{ border: "1px solid #ccc", borderRadius: 8, padding: 14 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
-              <strong>Queue #{order.queue_no}</strong>
-              <span>{order.status}</span>
-            </div>
-            <ul style={{ paddingLeft: 18, margin: "0 0 12px 0" }}>
-              {order.items.map((it) => (
-                <li key={it.id}>
-                  {it.item_name_snapshot} ({it.variant_name_snapshot || "Standard"}) x{it.qty}
-                  {it.note ? ` - ${it.note}` : ""}
-                </li>
-              ))}
-            </ul>
-            {NEXT_STATUS[order.status] && (
-              <button onClick={() => advanceStatus(order)} style={{ width: "100%", padding: 8 }}>
-                Mark as {NEXT_STATUS[order.status]}
-              </button>
-            )}
-          </div>
-        ))}
-        {!queue.length && !loading && <div>No active orders in queue.</div>}
-      </div>
+      {tickets.length === 0 && !loading ? (
+        <Card className="p-10 text-center">
+          <CheckCircle2 className="mx-auto h-8 w-8 text-[#1f7a4d]" />
+          <div className="mt-2 text-sm font-bold text-[#1e1916]">All caught up</div>
+          <div className="text-xs text-[#6c6259]">No pending drink tickets right now.</div>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {tickets.map((t) => {
+            const st = String(t.status || "pending").toLowerCase();
+            const next = NEXT_STATUS[st] || "completed";
+            return (
+              <Card key={t.id} className="flex flex-col justify-between p-5 space-y-4">
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2 border-b border-[#efe9e1] pb-3">
+                    <div>
+                      <div className="text-base font-bold text-[#1e1916]">
+                        Order #{t.order_number ?? t.id}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-xs text-[#6c6259]">
+                        <Clock className="h-3.5 w-3.5" />
+                        <span>{t.order_type || "dine_in"}</span>
+                        {t.table_code && <span>· {t.table_code}</span>}
+                      </div>
+                    </div>
+                    <Badge tone={st === "ready" ? "info" : st === "preparing" ? "warning" : "neutral"}>
+                      {st}
+                    </Badge>
+                  </div>
+
+                  <ul className="space-y-2">
+                    {(t.items || []).map((item, i) => (
+                      <li
+                        key={item.id ?? i}
+                        className="flex items-center justify-between rounded-xl bg-[#fbf9f6] px-3 py-2 text-sm"
+                      >
+                        <span className="font-semibold text-[#1e1916]">
+                          {item.qty}x {item.name || item.menu_item_name || "Drink"}
+                        </span>
+                        {item.variant_name && (
+                          <span className="rounded-md bg-[#f3e8df] px-2 py-0.5 text-xs font-medium text-[#6b3f26]">
+                            {item.variant_name}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <Button
+                  className="w-full rounded-full capitalize"
+                  disabled={busyId === t.id}
+                  onClick={() => advanceTicket(t)}
+                >
+                  {busyId === t.id ? "Updating..." : `Mark ${next}`}
+                </Button>
+              </Card>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -75,6 +75,7 @@ class MenuItem(Base):
     name = Column(String(120), nullable=False, index=True)
     base_price = Column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
     is_available = Column(Boolean, default=True, nullable=False)
+    image_url = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     category = relationship("Category", back_populates="items")

@@ -59,6 +59,7 @@ class VariantOut(BaseModel):
 
 class MenuItemCreate(BaseModel):
     category_id: int
+    image_url: str | None = None
     name: str = Field(..., min_length=1, max_length=120)
     base_price: Decimal = Field(..., ge=0)
     is_available: bool = True
@@ -67,6 +68,7 @@ class MenuItemCreate(BaseModel):
 
 class MenuItemUpdate(BaseModel):
     category_id: Optional[int] = None
+    image_url: str | None = None
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     base_price: Optional[Decimal] = Field(default=None, ge=0)
     is_available: Optional[bool] = None
@@ -74,6 +76,7 @@ class MenuItemUpdate(BaseModel):
 
 class MenuItemOut(BaseModel):
     id: int
+    image_url: str | None = None
     category_id: int
     name: str
     base_price: Decimal

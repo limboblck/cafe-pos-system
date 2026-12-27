@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg: #f6f3ee;
+    --surface: #ffffff;
+    --surface-2: #fbf9f6;
+    --ink: #1e1916;
+    --muted: #6c6259;
+    --line: #e6dfd6;
+    --accent: #6b3f26;
+    --accent-soft: #f3e8df;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: "Noto Sans Lao", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

@@ -1,4 +1,6 @@
+"""Cafe POS menu and category API routes."""
 from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -16,7 +18,9 @@ from app.schemas import (
 router = APIRouter(prefix="/api", tags=["menu"])
 
 
-@router.get("/categories", response_model=list[CategoryOut])
+# Both paths share the same implementation for compatibility with older clients.
+@router.get("/categories", response_model=list[CategoryOut], include_in_schema=False)
+@router.get("/menu/categories", response_model=list[CategoryOut])
 def list_categories(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
@@ -24,19 +28,27 @@ def list_categories(
     return db.query(Category).order_by(Category.sort_order.asc(), Category.id.asc()).all()
 
 
-@router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
+@router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED, include_in_schema=False)
+@router.post("/menu/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 def create_category(
     payload: CategoryCreate,
     db: Session = Depends(get_db),
     _: User = Depends(require_roles(UserRole.admin)),
 ):
-    exists = db.query(Category).filter(Category.name == payload.name).first()
-    if exists:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Category name is required")
+    existing = db.query(Category).filter(Category.name.ilike(name)).first()
+    if existing:
         raise HTTPException(status_code=400, detail="Category already exists")
-    cat = Category(name=payload.name, sort_order=payload.sort_order)
+    cat = Category(name=name, sort_order=payload.sort_order)
     db.add(cat)
-    db.commit()
-    db.refresh(cat)
+    try:
+        db.commit()
+        db.refresh(cat)
+    except Exception:
+        db.rollback()
+        raise
     return cat
 
 
@@ -70,15 +82,18 @@ def create_menu_item(
         name=payload.name,
         base_price=payload.base_price,
         is_available=payload.is_available,
+        image_url=getattr(payload, "image_url", None),
     )
-    db.add(item)
-    db.flush()
-
-    for v in payload.variants:
-        db.add(ItemVariant(menu_item_id=item.id, name=v.name, price_delta=v.price_delta))
-
-    db.commit()
-    db.refresh(item)
+    try:
+        db.add(item)
+        db.flush()
+        for v in payload.variants:
+            db.add(ItemVariant(menu_item_id=item.id, name=v.name, price_delta=v.price_delta))
+        db.commit()
+        db.refresh(item)
+    except Exception:
+        db.rollback()
+        raise
     return item
 
 
@@ -104,9 +119,15 @@ def update_menu_item(
         item.base_price = payload.base_price
     if payload.is_available is not None:
         item.is_available = payload.is_available
+    if hasattr(payload, "image_url"):
+        item.image_url = payload.image_url
 
-    db.commit()
-    db.refresh(item)
+    try:
+        db.commit()
+        db.refresh(item)
+    except Exception:
+        db.rollback()
+        raise
     return item
 
 

@@ -46,12 +46,15 @@ services:
       - cafe_backend
     environment:
       VITE_API_URL: ${VITE_API_URL}
+      VITE_PROXY_TARGET: http://cafe_backend:8000
     ports:
       - "${FRONTEND_PORT:-5175}:5173"
     volumes:
+      - cafe_uploads:/app/uploads
       - ./frontend:/app
       - /app/node_modules
     command: npm run dev -- --host 0.0.0.0 --port 5173
 
 volumes:
   cafe_pgdata:
+  cafe_uploads:

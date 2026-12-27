@@ -1,196 +1,433 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Coffee,
+  FolderPlus,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import AppShell from "../components/AppShell";
 import api from "../api/client";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Input } from "../components/ui/input";
+import { Badge } from "../components/ui/badge";
+import { cn } from "../lib/utils";
+import MenuItemModal from "../components/menu/MenuItemModal";
+
+function formatLak(val) {
+  return `${Number(val || 0).toLocaleString("en-US")} LAK`;
+}
+
+function parseVariantsText(raw) {
+  return String(raw || "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [name, delta] = part.split(":").map((s) => s?.trim());
+      return {
+        name: name || "Standard",
+        price_delta: Number(delta || 0) || 0,
+      };
+    });
+}
+
+function formatVariantsText(variants) {
+  if (!Array.isArray(variants) || variants.length === 0) {
+    return "Hot:0,Iced:3000,Frappe:5000";
+  }
+  return variants
+    .map((v) => `${v.name}:${Number(v.price_delta ?? v.price_delta_lak ?? 0)}`)
+    .join(",");
+}
 
 export default function MenuAdminPage({ user, onLogout, onSwitchPage }) {
+  const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [menu, setMenu] = useState([]);
-  const [newCategoryName, setNewCategoryName] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [name, setName] = useState("");
-  const [basePrice, setBasePrice] = useState("");
-  const [variantsText, setVariantsText] = useState("Hot:0,Iced:3000,Frappe:5000");
-  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  async function loadData() {
+  const [categoryName, setCategoryName] = useState("");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState(null);
+  const [form, setForm] = useState({
+    category: "Coffee",
+    name: "",
+    base_price: "",
+    variantsText: "Hot:0,Iced:3000,Frappe:5000",
+    image_url: "",
+  });
+
+  async function loadMenu() {
+    setLoading(true);
     setError("");
     try {
-      const [catsRes, menuRes] = await Promise.all([
-        api.get("/categories"),
+      const [menuRes, catRes] = await Promise.allSettled([
         api.get("/menu"),
+        api.get("/menu/categories"),
       ]);
-      setCategories(catsRes.data);
-      setMenu(menuRes.data);
-      if (catsRes.data.length && !categoryId) {
-        setCategoryId(String(catsRes.data[0].id));
-      }
-    } catch (err) {
-      setError(err.response?.data?.detail || "Failed to load menu");
+      const menuList = menuRes.status === "fulfilled" && Array.isArray(menuRes.value.data)
+        ? menuRes.value.data
+        : [];
+      setItems(menuList);
+
+      const apiCats =
+        catRes.status === "fulfilled" && Array.isArray(catRes.value.data)
+          ? catRes.value.data.map((c) => (typeof c === "string" ? c : c.name)).filter(Boolean)
+          : [];
+      const derivedCats = [...new Set(menuList.map((i) => i.category).filter(Boolean))];
+      const merged = [...new Set(["Coffee", "Tea", "Drink", ...apiCats, ...derivedCats])];
+      setCategories(merged);
+    } catch {
+      setError("Failed to load menu items");
+    } finally {
+      setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadData();
+    loadMenu();
   }, []);
+
+  function openCreateModal() {
+    setEditingItem(null);
+    setForm({
+      category: categories[0] || "Coffee",
+      name: "",
+      base_price: "",
+      variantsText: "Hot:0,Iced:3000,Frappe:5000",
+      image_url: "",
+    });
+    setModalOpen(true);
+  }
+
+  function openEditModal(item) {
+    setEditingItem(item);
+    setForm({
+      category: item.category || "Coffee",
+      name: item.name || "",
+      base_price: String(item.base_price ?? item.price_lak ?? ""),
+      variantsText: formatVariantsText(item.variants),
+      image_url: item.image_url || "",
+    });
+    setModalOpen(true);
+  }
 
   async function handleAddCategory(e) {
     e.preventDefault();
-    if (!newCategoryName.trim()) return;
+    const trimmed = categoryName.trim();
+    if (!trimmed) return;
     setError("");
-    setMessage("");
+    setNotice("");
     try {
-      const { data } = await api.post("/categories", {
-        name: newCategoryName.trim(),
-        sort_order: categories.length + 1,
-      });
-      setNewCategoryName("");
-      setCategoryId(String(data.id));
-      setMessage(`Category "${data.name}" added`);
-      loadData();
+      await api.post("/menu/categories", { name: trimmed });
+      setCategories((prev) => [...new Set([...prev, trimmed])]);
+      setCategoryName("");
+      setNotice(`Category "${trimmed}" added`);
     } catch (err) {
-      setError(err.response?.data?.detail || "Failed to add category");
+      setError(err?.response?.data?.detail || "Could not create category");
     }
   }
 
-  async function handleAddMenu(e) {
+  async function handleSaveItem(e) {
     e.preventDefault();
     setError("");
-    setMessage("");
-    const variants = variantsText
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const [vName, vDelta] = part.split(":");
-        return {
-          name: (vName || "Standard").trim(),
-          price_delta: Number(vDelta || 0),
-        };
-      });
-
+    setNotice("");
+    const payload = {
+      category: form.category.trim() || "Coffee",
+      name: form.name.trim(),
+      base_price: Number(form.base_price || 0),
+      image_url: form.image_url.trim() || null,
+      variants: parseVariantsText(form.variantsText),
+    };
     try {
-      const { data } = await api.post("/menu", {
-        category_id: Number(categoryId),
-        name: name.trim(),
-        base_price: Number(basePrice),
-        is_available: true,
-        variants,
-      });
-      setName("");
-      setBasePrice("");
-      setMessage(`Menu "${data.name}" added`);
-      loadData();
+      if (editingItem?.id) {
+        await api.put(`/menu/items/${editingItem.id}`, payload);
+        setNotice(`Updated "${payload.name}"`);
+      } else {
+        await api.post("/menu/items", payload);
+        setNotice(`Created "${payload.name}"`);
+      }
+      setModalOpen(false);
+      await loadMenu();
     } catch (err) {
-      setError(err.response?.data?.detail || "Failed to add menu item");
+      setError(err?.response?.data?.detail || "Failed to save menu item");
     }
   }
 
-  async function toggleAvailable(item) {
+  async function handleToggleSoldOut(item) {
     setError("");
+    setNotice("");
+    const nextSoldOut = !(item.is_sold_out ?? item.sold_out ?? false);
     try {
-      await api.put(`/menu/${item.id}`, { is_available: !item.is_available });
-      loadData();
+      await api.patch(`/menu/items/${item.id}`, { is_sold_out: nextSoldOut });
+      setNotice(`${item.name} marked as ${nextSoldOut ? "Sold Out" : "Available"}`);
+      await loadMenu();
     } catch (err) {
-      setError(err.response?.data?.detail || "Failed to update menu item");
+      setError(err?.response?.data?.detail || "Failed to update status");
     }
   }
+
+  async function handleDeleteItem(item) {
+    if (!window.confirm(`Delete "${item.name}"?`)) return;
+    setError("");
+    setNotice("");
+    try {
+      await api.delete(`/menu/items/${item.id}`);
+      setNotice(`Deleted "${item.name}"`);
+      await loadMenu();
+    } catch (err) {
+      setError(err?.response?.data?.detail || "Failed to delete item");
+    }
+  }
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((item) => {
+      const soldOut = Boolean(item.is_sold_out ?? item.sold_out ?? false);
+      const catOk = categoryFilter === "All" || (item.category || "Drink") === categoryFilter;
+      const statusOk =
+        statusFilter === "all" ||
+        (statusFilter === "available" && !soldOut) ||
+        (statusFilter === "sold_out" && soldOut);
+      const qOk =
+        !q ||
+        item.name?.toLowerCase().includes(q) ||
+        item.category?.toLowerCase().includes(q);
+      return catOk && statusOk && qOk;
+    });
+  }, [items, search, categoryFilter, statusFilter]);
+
+  const stats = useMemo(() => {
+    const total = items.length;
+    const soldOut = items.filter((i) => Boolean(i.is_sold_out ?? i.sold_out)).length;
+    return { total, available: total - soldOut, soldOut };
+  }, [items]);
 
   return (
-    <div style={{ padding: 16, fontFamily: "sans-serif", maxWidth: 980, margin: "0 auto" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>Menu Admin - {user.full_name}</h2>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={() => onSwitchPage("pos")}>POS</button>
-          <button onClick={() => onSwitchPage("barista")}>Barista Queue</button>
-          {user.role === "admin" && (<button onClick={() => onSwitchPage("reports")}>Reports</button>)}
-          {user.role === "admin" && (<button onClick={() => onSwitchPage("users")}>Users</button>)}
-          <button onClick={() => onSwitchPage("orders")}>Orders</button>
-          <button onClick={() => onSwitchPage("shifts")}>Shifts</button>
-          <button onClick={() => onSwitchPage("settings")}>Settings</button>
-          <button onClick={onLogout}>Logout</button>
+    <AppShell
+      user={user}
+      activePage="menu-admin"
+      onSwitchPage={onSwitchPage}
+      onLogout={onLogout}
+      title="Menu Admin"
+      subtitle="Manage categories, pricing, variants, and availability"
+      actions={
+        <>
+          <Button variant="outline" size="sm" onClick={() => onSwitchPage?.("pos")}>
+            Open POS
+          </Button>
+          <Button size="sm" onClick={openCreateModal}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            Add Menu Item
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Card className="p-4">
+            <div className="text-xs font-medium text-[#6c6259]">Total Items</div>
+            <div className="mt-1 text-2xl font-bold tabular-nums">{stats.total}</div>
+          </Card>
+          <Card className="p-4">
+            <div className="text-xs font-medium text-[#6c6259]">Available</div>
+            <div className="mt-1 text-2xl font-bold tabular-nums text-[#1f7a4d]">
+              {stats.available}
+            </div>
+          </Card>
+          <Card className="p-4">
+            <div className="text-xs font-medium text-[#6c6259]">Sold Out</div>
+            <div className="mt-1 text-2xl font-bold tabular-nums text-[#b42318]">
+              {stats.soldOut}
+            </div>
+          </Card>
         </div>
-      </div>
 
-      {message && <div style={{ color: "green", marginBottom: 10 }}>{message}</div>}
-      {error && <div style={{ color: "crimson", marginBottom: 10 }}>{error}</div>}
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 20 }}>
-        <form onSubmit={handleAddCategory} style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12 }}>
-          <h3 style={{ marginTop: 0 }}>Add Category</h3>
-          <div style={{ display: "flex", gap: 8 }}>
-            <input
-              value={newCategoryName}
-              onChange={(e) => setNewCategoryName(e.target.value)}
-              placeholder="e.g. Matcha, Smoothie"
-              required
-              style={{ flex: 1, padding: 8 }}
-            />
-            <button type="submit">Add</button>
+        {notice && (
+          <div className="rounded-xl border border-[#b7e4c7] bg-[#e6f5ed] px-4 py-3 text-sm font-medium text-[#1f7a4d]">
+            {notice}
           </div>
-        </form>
+        )}
+        {error && (
+          <div className="rounded-xl border border-[#f4c7c3] bg-[#fef3f2] px-4 py-3 text-sm font-medium text-[#b42318]">
+            {error}
+          </div>
+        )}
 
-        <form onSubmit={handleAddMenu} style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12 }}>
-          <h3 style={{ marginTop: 0 }}>Add Menu Item</h3>
-          <div style={{ display: "grid", gap: 8 }}>
-            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} style={{ padding: 8 }}>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#9b9086]" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search menu item..."
+                className="pl-9 rounded-full"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: "all", label: "All" },
+                { key: "available", label: "Available" },
+                { key: "sold_out", label: "Sold Out" },
+              ].map((s) => (
+                <Button
+                  key={s.key}
+                  size="sm"
+                  variant={statusFilter === s.key ? "active" : "outline"}
+                  className="rounded-full"
+                  onClick={() => setStatusFilter(s.key)}
+                >
+                  {s.label}
+                </Button>
               ))}
-            </select>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Item name (e.g. Iced Matcha Latte)"
-              required
-              style={{ padding: 8 }}
-            />
-            <input
-              type="number"
-              value={basePrice}
-              onChange={(e) => setBasePrice(e.target.value)}
-              placeholder="Base price (LAK)"
-              required
-              style={{ padding: 8 }}
-            />
-            <input
-              value={variantsText}
-              onChange={(e) => setVariantsText(e.target.value)}
-              placeholder="Variants: Hot:0,Iced:3000"
-              style={{ padding: 8 }}
-            />
-            <button type="submit">Save Menu Item</button>
+            </div>
           </div>
-        </form>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#efe9e1] pt-3">
+            <div className="flex flex-wrap gap-1.5">
+              {["All", ...categories].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs font-semibold transition",
+                    categoryFilter === cat
+                      ? "bg-[#6b3f26] text-white"
+                      : "bg-[#f6f3ee] text-[#6c6259] hover:bg-[#ebe4da]"
+                  )}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleAddCategory} className="flex items-center gap-2">
+              <Input
+                value={categoryName}
+                onChange={(e) => setCategoryName(e.target.value)}
+                placeholder="New category..."
+                className="h-9 w-44 rounded-full text-xs"
+              />
+              <Button type="submit" size="sm" variant="outline" className="rounded-full">
+                <FolderPlus className="mr-1.5 h-3.5 w-3.5" />
+                Add
+              </Button>
+            </form>
+          </div>
+        </Card>
+
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-[#efe9e1] bg-[#fbf9f6] text-xs font-semibold uppercase text-[#6c6259]">
+                <tr>
+                  <th className="px-4 py-3">Item</th>
+                  <th className="px-4 py-3">Category</th>
+                  <th className="px-4 py-3">Base Price</th>
+                  <th className="px-4 py-3">Variants</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#efe9e1]">
+                {loading ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-[#6c6259]">
+                      Loading menu...
+                    </td>
+                  </tr>
+                ) : filteredItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-[#6c6259]">
+                      No menu items match your filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredItems.map((item) => {
+                    const soldOut = Boolean(item.is_sold_out ?? item.sold_out ?? false);
+                    const price = item.base_price ?? item.price_lak ?? 0;
+                    return (
+                      <tr key={item.id} className="hover:bg-[#fbf9f6]">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-3">
+                            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#efe9e1] bg-[#f6f3ee] text-[#6b3f26]">
+                              <Coffee className="h-4 w-4" />
+                            </div>
+                            <span className="font-semibold text-[#1e1916]">{item.name}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-[#6c6259]">{item.category || "Drink"}</td>
+                        <td className="px-4 py-3 font-semibold tabular-nums">
+                          {formatLak(price)}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-[#6c6259]">
+                          {(item.variants || [])
+                            .map((v) => `${v.name} (+${Number(v.price_delta ?? 0).toLocaleString()})`)
+                            .join(", ") || "—"}
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge tone={soldOut ? "danger" : "success"}>
+                            {soldOut ? "Sold Out" : "Available"}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditModal(item)}
+                            >
+                              <Pencil className="mr-1 h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleToggleSoldOut(item)}
+                            >
+                              {soldOut ? "Restock" : "Sold Out"}
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="outline"
+                              aria-label={`Delete ${item.name}`}
+                              onClick={() => handleDeleteItem(item)}
+                              className="text-[#b42318] hover:bg-[#fef3f2]"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       </div>
 
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ borderBottom: "2px solid #ccc", textAlign: "left" }}>
-            <th style={{ padding: 8 }}>Name</th>
-            <th style={{ padding: 8 }}>Base Price</th>
-            <th style={{ padding: 8 }}>Variants</th>
-            <th style={{ padding: 8 }}>Status</th>
-            <th style={{ padding: 8 }}>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {menu.map((item) => (
-            <tr key={item.id} style={{ borderBottom: "1px solid #eee" }}>
-              <td style={{ padding: 8 }}>{item.name}</td>
-              <td style={{ padding: 8 }}>{Number(item.base_price).toLocaleString()} LAK</td>
-              <td style={{ padding: 8 }}>
-                {item.variants?.map((v) => `${v.name} (+${Number(v.price_delta).toLocaleString()})`).join(", ") || "-"}
-              </td>
-              <td style={{ padding: 8 }}>{item.is_available ? "Available" : "Sold Out"}</td>
-              <td style={{ padding: 8 }}>
-                <button onClick={() => toggleAvailable(item)}>
-                  {item.is_available ? "Mark Sold Out" : "Enable"}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+      <MenuItemModal
+        open={modalOpen}
+        editingItem={editingItem}
+        categories={categories}
+        form={form}
+        onChangeForm={setForm}
+        onClose={() => setModalOpen(false)}
+        onSubmit={handleSaveItem}
+      />
+    </AppShell>
   );
 }
