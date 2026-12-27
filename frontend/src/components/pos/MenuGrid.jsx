@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Bell, Coffee, Plus, Search, Sparkles } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
@@ -7,7 +8,6 @@ import { cn } from "../../lib/utils";
 import { formatLak, getItemUnitPriceLak } from "../../lib/money";
 
 export default function MenuGrid({
-  const [failedImages, setFailedImages] = useState({});
   menu,
   filteredMenu,
   categoryCards,
