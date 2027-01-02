@@ -12,30 +12,57 @@ const NEXT_STATUS = {
   ready: "completed",
 };
 
+function formatModifiers(modifiers) {
+  if (!modifiers) return "";
+  if (typeof modifiers === "string") return modifiers;
+  if (Array.isArray(modifiers)) {
+    return modifiers
+      .map((m) => (typeof m === "string" ? m : m?.name || m?.label || ""))
+      .filter(Boolean)
+      .join(", ");
+  }
+  if (typeof modifiers === "object") {
+    return Object.entries(modifiers)
+      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(" · ");
+  }
+  return "";
+}
+
 export default function BaristaPage() {
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState("");
 
-  async function loadQueue() {
-    setLoading(true);
+  async function loadQueue({ silent = false } = {}) {
+    if (!silent) setLoading(true);
     setError("");
     try {
       const { data } = await api.get("/orders");
-      const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
-      const active = list.filter((o) => !["completed", "cancelled", "voided"].includes(String(o.status || "").toLowerCase()));
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.items)
+          ? data.items
+          : [];
+      const active = list.filter(
+        (o) =>
+          !["completed", "cancelled", "voided"].includes(
+            String(o.status || "").toLowerCase()
+          )
+      );
       setTickets(active);
     } catch (err) {
       setError(err?.response?.data?.detail || "Failed to load barista queue");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     loadQueue();
-    const timer = setInterval(loadQueue, 12000);
+    const timer = setInterval(() => loadQueue({ silent: true }), 12000);
     return () => clearInterval(timer);
   }, []);
 
@@ -46,7 +73,7 @@ export default function BaristaPage() {
     setError("");
     try {
       await api.patch(`/orders/${ticket.id}/status`, { status: next });
-      await loadQueue();
+      await loadQueue({ silent: true });
     } catch (err) {
       setError(err?.response?.data?.detail || "Could not update ticket status");
     } finally {
@@ -59,11 +86,20 @@ export default function BaristaPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm text-[#6c6259]">
           <Flame className="h-4 w-4 text-[#6b3f26]" />
-          <span className="font-semibold tabular-nums text-[#1e1916]">{tickets.length}</span>
+          <span className="font-semibold tabular-nums text-[#1e1916]">
+            {tickets.length}
+          </span>
           <span>active tickets in preparation</span>
         </div>
-        <Button size="sm" variant="outline" className="rounded-full" onClick={loadQueue}>
-          <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+        <Button
+          size="sm"
+          variant="outline"
+          className="rounded-full"
+          onClick={() => loadQueue()}
+        >
+          <RefreshCw
+            className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+          />
           Sync Queue
         </Button>
       </div>
@@ -77,21 +113,29 @@ export default function BaristaPage() {
       {tickets.length === 0 && !loading ? (
         <Card className="p-10 text-center">
           <CheckCircle2 className="mx-auto h-8 w-8 text-[#1f7a4d]" />
-          <div className="mt-2 text-sm font-bold text-[#1e1916]">All caught up</div>
-          <div className="text-xs text-[#6c6259]">No pending drink tickets right now.</div>
+          <div className="mt-2 text-sm font-bold text-[#1e1916]">
+            All caught up
+          </div>
+          <div className="text-xs text-[#6c6259]">
+            No pending drink tickets right now.
+          </div>
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {tickets.map((t) => {
             const st = String(t.status || "pending").toLowerCase();
             const next = NEXT_STATUS[st] || "completed";
+            const orderLabel = t.queue_no ?? t.order_number ?? t.id;
             return (
-              <Card key={t.id} className="flex flex-col justify-between p-5 space-y-4">
+              <Card
+                key={t.id}
+                className="flex flex-col justify-between space-y-4 p-5"
+              >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2 border-b border-[#efe9e1] pb-3">
                     <div>
                       <div className="text-base font-bold text-[#1e1916]">
-                        Order #{t.order_number ?? t.id}
+                        Order #{orderLabel}
                       </div>
                       <div className="flex items-center gap-1.5 text-xs text-[#6c6259]">
                         <Clock className="h-3.5 w-3.5" />
@@ -99,27 +143,54 @@ export default function BaristaPage() {
                         {t.table_code && <span>· {t.table_code}</span>}
                       </div>
                     </div>
-                    <Badge tone={st === "ready" ? "info" : st === "preparing" ? "warning" : "neutral"}>
+                    <Badge
+                      tone={
+                        st === "ready"
+                          ? "info"
+                          : st === "preparing"
+                            ? "warning"
+                            : "neutral"
+                      }
+                    >
                       {st}
                     </Badge>
                   </div>
 
                   <ul className="space-y-2">
-                    {(t.items || []).map((item, i) => (
-                      <li
-                        key={item.id ?? i}
-                        className="flex items-center justify-between rounded-xl bg-[#fbf9f6] px-3 py-2 text-sm"
-                      >
-                        <span className="font-semibold text-[#1e1916]">
-                          {item.qty}x {item.name || item.menu_item_name || "Drink"}
-                        </span>
-                        {item.variant_name && (
-                          <span className="rounded-md bg-[#f3e8df] px-2 py-0.5 text-xs font-medium text-[#6b3f26]">
-                            {item.variant_name}
-                          </span>
-                        )}
-                      </li>
-                    ))}
+                    {(t.items || []).map((item, i) => {
+                      const itemName =
+                        item.item_name_snapshot ||
+                        item.name ||
+                        item.menu_item_name ||
+                        "Drink";
+                      const variantName =
+                        item.variant_name_snapshot || item.variant_name;
+                      const modText = formatModifiers(item.modifiers_snapshot);
+                      return (
+                        <li
+                          key={item.id ?? i}
+                          className="rounded-xl bg-[#fbf9f6] px-3 py-2 text-sm"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#1e1916]">
+                              {item.qty}x {itemName}
+                            </span>
+                            {variantName && (
+                              <span className="rounded-md bg-[#f3e8df] px-2 py-0.5 text-xs font-medium text-[#6b3f26]">
+                                {variantName}
+                              </span>
+                            )}
+                          </div>
+                          {(modText || item.note) && (
+                            <div className="mt-1 text-xs text-[#6c6259]">
+                              {modText}
+                              {modText && item.note ? " · " : ""}
+                              {item.note ? `Note: ${item.note}` : ""}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
 

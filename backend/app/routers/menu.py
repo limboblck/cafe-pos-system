@@ -2,6 +2,7 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_roles
@@ -142,8 +143,89 @@ def list_modifiers(_: User = Depends(get_current_user)):
             {"code": "100", "label": "100% (ປົກກະຕິ)"},
         ],
         "toppings": [
-            {"id": "extra_shot", "name": "Extra Espresso Shot", "price_delta": 5000},
-            {"id": "pearls", "name": "Brown Sugar Pearls", "price_delta": 4000},
-            {"id": "oat_milk", "name": "Oat Milk Upgrade", "price_delta": 6000},
+            {"id": "extra_shot", "name": "ຊັອດກາເຟເພີ່ມ", "price_delta": 5000},
+            {"id": "pearls", "name": "ໄຂ່ມຸກນ້ຳຕານດຳ", "price_delta": 4000},
+            {"id": "oat_milk", "name": "ນົມໂອດເພີ່ມ", "price_delta": 6000},
         ],
     }
+
+
+@router.patch("/menu/categories/{cat_id}", response_model=CategoryOut)
+def update_category(
+    cat_id: int,
+    payload: CategoryCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(UserRole.admin)),
+):
+    cat = db.query(Category).filter(Category.id == cat_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Category name is required")
+    dup = (
+        db.query(Category)
+        .filter(Category.name.ilike(name), Category.id != cat_id)
+        .first()
+    )
+    if dup:
+        raise HTTPException(status_code=400, detail="Category already exists")
+    cat.name = name
+    cat.sort_order = payload.sort_order
+    db.commit()
+    db.refresh(cat)
+    return cat
+
+
+@router.delete("/menu/categories/{cat_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_category(
+    cat_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(UserRole.admin)),
+):
+    cat = db.query(Category).filter(Category.id == cat_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    in_use = db.query(MenuItem).filter(MenuItem.category_id == cat_id).first()
+    if in_use:
+        raise HTTPException(
+            status_code=409,
+            detail="Category has menu items; reassign or delete items first",
+        )
+    db.delete(cat)
+    db.commit()
+
+
+@router.delete("/menu/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_menu_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(UserRole.admin)),
+):
+    item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    db.delete(item)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Menu item is referenced by existing orders; mark as sold out instead",
+        )
+
+
+@router.patch("/menu/{item_id}/archive", response_model=MenuItemOut)
+def archive_menu_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(UserRole.admin)),
+):
+    item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    item.is_available = False
+    db.commit()
+    db.refresh(item)
+    return item

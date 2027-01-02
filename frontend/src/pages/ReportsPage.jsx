@@ -11,7 +11,7 @@ const PERIODS = [
 const formatLak = (v) =>
   `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(v || 0))} LAK`;
 
-export default function ReportsPage() {
+export default function ReportsPage({ user, onLogout, onSwitchPage }) {
   const [period, setPeriod] = useState("day");
   const [anchorDate, setAnchorDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [statusFilter, setStatusFilter] = useState("all");
@@ -110,7 +110,8 @@ export default function ReportsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#fbf9f6] p-6 text-[#1e1916]">
+    <>
+<div className="min-h-screen bg-[#fbf9f6] p-6 text-[#1e1916]">
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#efe9e1] bg-white p-5 shadow-xs">
           <div>
@@ -300,6 +301,7 @@ export default function ReportsPage() {
         </div>
       </div>
     </div>
+    </>
   );
 }
 

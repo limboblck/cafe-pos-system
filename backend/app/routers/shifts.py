@@ -38,7 +38,7 @@ def _cash_sales_since(db: Session, start_dt) -> dict[str, Decimal]:
     )
     for payment, _order in rows:
         cur = (payment.currency or "LAK").upper()
-        amt = Decimal(str(payment.amount or 0))
+        amt = Decimal(str(payment.amount_received or 0))
         if cur in totals:
             totals[cur] += amt
     return totals

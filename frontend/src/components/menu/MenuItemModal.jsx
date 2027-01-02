@@ -7,7 +7,7 @@ const EMPTY_FORM = {
   name: "",
   base_price: "",
   is_available: true,
-  variants_text: "Hot:0,Iced:3000,Frappe:5000",
+  variants_text: "ຮ້ອນ:0,ເຢັນ:3000,ປັ່ນ:5000",
   image_url: "",
 };
 

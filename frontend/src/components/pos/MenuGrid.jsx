@@ -21,6 +21,7 @@ export default function MenuGrid({
   notice,
   error,
 }) {
+  const [failedImages, setFailedImages] = useState({});
   return (
     <section className="lg:col-span-8 space-y-4">
       <Card className="p-3.5">
@@ -30,7 +31,7 @@ export default function MenuGrid({
             <Input
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search menu..."
+              placeholder="ຄົ້ນຫາເມນູ..."
               className="pl-9 rounded-full"
             />
           </div>

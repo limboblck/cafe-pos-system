@@ -103,3 +103,191 @@ html, body, #root {
 @media print {
   .no-print, .cafe-topbar { display: none !important; }
 }
+
+/* ===== Cafe POS Sidebar Layout ===== */
+
+.cafe-layout {
+  display: flex;
+  min-height: 100vh;
+  background: #faf8f5;
+}
+
+.cafe-sidebar {
+  width: 260px;
+  min-width: 260px;
+  background: #241b17;
+  color: #f5eee8;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.cafe-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 18px;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+}
+
+.cafe-sidebar-logo {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: #6b3f26;
+  font-size: 22px;
+}
+
+.cafe-sidebar-title {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.cafe-sidebar-subtitle {
+  font-size: 12px;
+  color: #b9aaa0;
+}
+
+.cafe-sidebar-nav {
+  flex: 1;
+  padding: 20px 10px;
+}
+
+.cafe-nav-group {
+  margin-bottom: 24px;
+}
+
+.cafe-nav-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #9d8e85;
+  padding: 0 12px;
+  margin-bottom: 10px;
+  white-space: nowrap;
+}
+
+.cafe-sidebar-link {
+  width: 100%;
+  display: block;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: #e8ded7;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+
+.cafe-sidebar-link:hover {
+  background: rgba(255,255,255,.08);
+}
+
+.cafe-sidebar-link.active {
+  background: #6b3f26;
+  color: white;
+  font-weight: 700;
+}
+
+.cafe-sidebar-footer {
+  padding: 16px;
+  border-top: 1px solid rgba(255,255,255,.08);
+}
+
+.cafe-sidebar-user {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  padding: 12px;
+  background: rgba(255,255,255,.05);
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+
+.cafe-sidebar-user span {
+  color: #b9aaa0;
+}
+
+.cafe-sidebar-logout {
+  width: 100%;
+  border: 1px solid rgba(255,255,255,.2);
+  background: transparent;
+  color: white;
+  padding: 11px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.cafe-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.cafe-content-header {
+  background: white;
+  border-bottom: 1px solid #e6dfd6;
+  padding: 20px 28px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.cafe-content-header h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.cafe-content-header p {
+  margin: 4px 0 0;
+  color: #756a61;
+  font-size: 13px;
+}
+
+.cafe-content-main {
+  padding: 24px 28px;
+}
+
+@media (max-width: 768px) {
+  .cafe-layout {
+    flex-direction: column;
+  }
+
+  .cafe-sidebar {
+    width: 100%;
+    min-width: 0;
+    min-height: auto;
+  }
+
+  .cafe-sidebar-nav {
+    display: flex;
+    overflow-x: auto;
+    gap: 12px;
+  }
+
+  .cafe-nav-group {
+    min-width: 150px;
+  }
+
+  .cafe-content-main {
+    padding: 16px;
+  }
+}
+
+@media print {
+  .cafe-sidebar,
+  .cafe-content-header {
+    display: none !important;
+  }
+
+  .cafe-content-main {
+    padding: 0;
+  }
+}
